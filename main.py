@@ -1,5 +1,7 @@
 import os
 import logging
+import html
+from datetime import datetime, timezone
 import threading
 import telebot
 from flask import Flask, jsonify
@@ -22,6 +24,7 @@ if not TOKEN or ":" not in TOKEN:
 
 bot = telebot.TeleBot(TOKEN)
 db.init_db()
+db.init_missions_db()
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s"
@@ -41,6 +44,60 @@ def home(chat_id):
         "Kerakli bo'limni tanlang:",
         parse_mode="HTML",
         reply_markup=main_menu()
+    )
+
+
+# OXIDE_MISSIONS_UI_V1
+def show_missions(chat_id, user_id):
+    today = datetime.now(timezone.utc).date().isoformat()
+    xp = db.get_user_xp(user_id)
+    level = xp // 100 + 1
+
+    daily_done = db.has_mission_claim(user_id, "daily", today)
+    channel_done = db.has_mission_claim(user_id, "channel", "once")
+
+    kb = InlineKeyboardMarkup(row_width=1)
+
+    kb.add(InlineKeyboardButton(
+        ("✅ KUNLIK MISSIYA BAJARILDI" if daily_done
+         else "🎁 KUNLIK TASHRIF — 10 XP"),
+        callback_data="mission:daily",
+        style="success" if daily_done else "primary"
+    ))
+
+    kb.add(InlineKeyboardButton(
+        ("✅ KANAL MISSIYASI BAJARILDI" if channel_done
+         else "📢 KANALGA OBUNA — 50 XP"),
+        callback_data="mission:channel",
+        style="success" if channel_done else "primary"
+    ))
+
+    kb.add(
+        InlineKeyboardButton(
+            "🏆 TOP-10 REYTING",
+            callback_data="mission:top",
+            style="primary"
+        ),
+        InlineKeyboardButton(
+            "⬅️ BOSH MENYU",
+            callback_data="menu:home",
+            style="primary"
+        )
+    )
+
+    bot.send_message(
+        chat_id,
+        "🎯 <b>OXIDE MISSIONS</b>\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"⭐ XP: <b>{xp}</b>\n"
+        f"🏅 LEVEL: <b>{level}</b>\n"
+        f"📈 Keyingi level: <b>{100 - xp % 100} XP</b>\n\n"
+        "📋 <b>MISSIYALAR</b>\n"
+        "🎁 Kunlik tashrif — 10 XP\n"
+        "📢 Kanalga obuna — 50 XP\n\n"
+        "Mukofotlar faqat tekshiruvdan keyin beriladi.",
+        parse_mode="HTML",
+        reply_markup=kb
     )
 
 def source_button(message_id):
@@ -346,6 +403,99 @@ def callbacks(call):
             "Oxide Survival Island o'yinchilari uchun community bot.\n"
             "📰 NEWS: @oxideIslandUz",
             parse_mode="HTML", reply_markup=back_menu()
+        )
+
+
+    elif data == "menu:missions":
+        show_missions(chat_id, uid)
+
+    elif data == "mission:daily":
+        today = datetime.now(timezone.utc).date().isoformat()
+        claimed, xp = db.claim_mission(uid, "daily", today, 10)
+        if claimed:
+            bot.send_message(
+                chat_id,
+                f"✅ Kunlik missiya bajarildi! +10 XP\n⭐ Jami XP: {xp}"
+            )
+        else:
+            bot.send_message(
+                chat_id,
+                "⏳ Bugungi mukofotni oldingiz. Ertaga qayting!"
+            )
+        show_missions(chat_id, uid)
+
+    elif data == "mission:channel":
+        try:
+            member = bot.get_chat_member(CHANNEL, uid)
+            subscribed = (
+                member.status in ("creator", "administrator", "member")
+                or (
+                    member.status == "restricted"
+                    and getattr(member, "is_member", False)
+                )
+            )
+        except Exception:
+            logging.exception("Kanal obunasi tekshirilmadi")
+            bot.send_message(
+                chat_id,
+                "⚠️ Obunani hozir tekshirib bo'lmadi. Keyinroq urinib ko'ring."
+            )
+            return
+
+        if not subscribed:
+            kb = InlineKeyboardMarkup()
+            kb.add(InlineKeyboardButton(
+                "📢 KANALGA O'TISH",
+                url="https://t.me/" + CHANNEL.lstrip("@")
+            ))
+            kb.add(InlineKeyboardButton(
+                "🔄 QAYTA TEKSHIRISH",
+                callback_data="mission:channel"
+            ))
+            bot.send_message(
+                chat_id,
+                "📢 Avval @oxideIslandUz kanaliga obuna bo'ling. "
+                "Keyin qayta tekshiring.",
+                reply_markup=kb
+            )
+            return
+
+        claimed, xp = db.claim_mission(uid, "channel", "once", 50)
+        if claimed:
+            bot.send_message(
+                chat_id,
+                f"🎉 Obuna tasdiqlandi! +50 XP\n⭐ Jami XP: {xp}"
+            )
+        else:
+            bot.send_message(
+                chat_id,
+                "✅ Bu missiya mukofotini oldin olgansiz."
+            )
+        show_missions(chat_id, uid)
+
+    elif data == "mission:top":
+        rows = db.top_mission_users(10)
+        text = "🏆 <b>OXIDE HUB — TOP 10</b>\n━━━━━━━━━━━━━━━━━━\n"
+        medals = ["🥇", "🥈", "🥉"]
+
+        if not rows:
+            text += "\nHozircha reyting bo'sh."
+        else:
+            for i, row in enumerate(rows, 1):
+                medal = medals[i - 1] if i <= 3 else f"{i}."
+                name = html.escape(str(row["first_name"]))[:35]
+                text += (
+                    f"{medal} <b>{name}</b> — "
+                    f"{row['xp']} XP\n"
+                )
+
+        kb = InlineKeyboardMarkup()
+        kb.add(InlineKeyboardButton(
+            "⬅️ MISSIYALARGA QAYTISH",
+            callback_data="menu:missions"
+        ))
+        bot.send_message(
+            chat_id, text, parse_mode="HTML", reply_markup=kb
         )
 
     elif data.startswith("newloot:view:"):

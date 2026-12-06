@@ -30,8 +30,8 @@ def main_menu():
             style="primary"
         ),
         InlineKeyboardButton(
-            "🌐 𝐑𝐀𝐒𝐌𝐈𝐘 𝐒𝐀𝐘𝐓",
-            url="https://noxxuyn-bit.github.io/OxideIsland/",
+            "🎯 𝐌𝐈𝐒𝐒𝐈𝐎𝐍𝐒",
+            callback_data="menu:missions",
             style="primary"
         )
     )

@@ -1,6 +1,8 @@
 import os
 import logging
+import threading
 import telebot
+from flask import Flask, jsonify
 
 from dotenv import load_dotenv
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton, BotCommand, BotCommandScopeChat, MenuButtonWebApp, WebAppInfo
@@ -495,7 +497,7 @@ def setup_commands():
     )
 
 
-def run():
+def run_bot():
     try:
         setup_commands()
         print('Telegram buyruqlari sozlandi!')
@@ -511,5 +513,36 @@ def run():
         allowed_updates=["message", "callback_query", "channel_post"]
     )
 
+
+app = Flask(__name__)
+_bot_thread = None
+_bot_lock = threading.Lock()
+
+@app.route("/")
+def health():
+    return "OXIDE HUB BOT IS ONLINE", 200
+
+@app.route("/health")
+def health_check():
+    return jsonify({"status": "ok", "bot": "OxideHub"}), 200
+
+def start_bot_once():
+    global _bot_thread
+    with _bot_lock:
+        if _bot_thread is None or not _bot_thread.is_alive():
+            _bot_thread = threading.Thread(
+                target=run_bot,
+                name="oxide-telegram-bot",
+                daemon=True
+            )
+            _bot_thread.start()
+
+# Gunicorn imports this module to start the service.
+start_bot_once()
+
 if __name__ == "__main__":
-    run()
+    app.run(
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "5000"))
+    )
+
